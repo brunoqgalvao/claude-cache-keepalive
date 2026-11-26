@@ -1,0 +1,11 @@
+{
+  "name": "warmy-claude-code-plugin",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "TZ=America/Sao_Paulo node --test tests/*.test.mjs",
+    "scan": "node bin/warmy-scan.mjs"
+  },
+  "engines": { "node": ">=18" }
+}
