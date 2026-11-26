@@ -66,6 +66,7 @@ function world(on: On, forkAnswers: ForkAnswer[], opts: Opts = {}) {
   on('prompt.submit', ($, e) => ({ text: e.text }))
   on('session.compact', ($, e) => ({ messages: e.messages }))
   on('classic.SessionStart', () => ({}))
+  on('classic.UserPromptSubmit', () => ({}))
   on('ui.log', ($, e) => { logs.push(e.text); return { value: undefined } })
   on('ui.status', ($, e) => { status.push(e.text); return { value: undefined } })
   on('ui.render', ($, e) => $.ui.resolve(e).Text({ children: [''] }))
@@ -419,3 +420,18 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+test('auto mode: nothing is sent and the band says why; out of auto mode it warms again', async ($, on) => {
+  const clock = mock.clock(on, { now: START })
+  const w = world(on, [])
+  await $.session.start(session)
+  await $.classic.UserPromptSubmit({ permission_mode: 'auto' } as never)
+  await chat($, clock)
+  await clock.advance(59 * MIN)
+  expect(w.forks.length).toBe(0)
+  expect(w.status.at(-1)).toBe('warmy · no warming in auto mode')
+  await $.classic.UserPromptSubmit({ permission_mode: 'default' } as never)
+  await chat($, clock)
+  await clock.advance(59 * MIN)
+  expect(w.forks.length).toBe(1)
+})

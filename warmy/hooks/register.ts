@@ -49,6 +49,7 @@ type Mod = {
   devPing: boolean
   lastPing: unknown
   viaApp: boolean
+  autoMode: boolean
   ledger: Ledger
   day: { date: string; pings: number }
   timer: Timer | null
@@ -59,12 +60,15 @@ type Mod = {
   gen: number
 }
 
+// In auto mode a fork does not reuse the conversation's cache (measured, Claude Code 2.1.332): it would rewrite it.
+const AUTO_MODE = 'no warming in auto mode'
 const active = (m: Mod) => m.wanted && m.enabled && m.interactive && !m.viaApp
 const policy = (m: Mod) => W.policyFor(m.stored?.byTtl, m.chat.ttl ?? 3600)
 
 function line(m: Mod, now: number): { state: string; text: string } | null {
   if (!m.wanted || !m.interactive || m.viaApp) return null
   if (m.inFlight) return { state: 'warm', text: 'sending a warm-up' }
+  if (m.autoMode && m.enabled) return { state: 'off', text: AUTO_MODE }
   return W.statusLine(m.chat, now)
 }
 
@@ -135,7 +139,7 @@ async function spend($: EngineInterface, m: Mod, cost: number, now: number) {
 
 // The timer's check: decide with the policy, and send one warm-up when it is expected to pay.
 async function check($: EngineInterface, m: Mod, forced = false) {
-  if (m.inFlight || (!forced && !active(m))) return
+  if (m.inFlight || (!forced && (!active(m) || m.autoMode))) return
   const g = m.gen
   const now = await $.clock.now()
   if (!forced) {
@@ -249,6 +253,7 @@ export const register: Register = (on, options) => {
     devPing: false,
     lastPing: null,
     viaApp: false,
+    autoMode: false,
     ledger: readLedger(null),
     day: { date: '', pings: 0 },
     timer: null,
@@ -306,6 +311,7 @@ export const register: Register = (on, options) => {
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     const sid = await $.session.id()
+    m.autoMode = e.permission_mode === 'auto'
     if (sid !== m.chat.sid || e.source === 'clear') startOver(m, sid)
     if (e.source === 'resume' || e.source === 'fork') {
       W.resumed(m.chat, e, await $.clock.now())
@@ -313,6 +319,16 @@ export const register: Register = (on, options) => {
       await arm($, m)
     } else await paint($, m)
     return r
+  })
+
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    if (!e.agent_id) m.autoMode = e.permission_mode === 'auto'
+    return next(e)
+  })
+
+  on('classic.Stop', async ($, e, next) => {
+    if (!e.agent_id && m.autoMode !== (e.permission_mode === 'auto')) { m.autoMode = !m.autoMode; await paint($, m) }
+    return next(e)
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -387,6 +403,7 @@ export const register: Register = (on, options) => {
       return { text: JSON.stringify(m.lastPing, null, 1), isTextDisplayOnly: true }
     }
     if (arg !== '' && arg !== 'status') return { text: 'Usage: /warmy, /warmy on, /warmy off', isTextDisplayOnly: true }
+    if (m.autoMode && m.enabled) return { text: 'Warmy does not warm in auto mode: there a warm-up would rewrite the chat. Leave auto mode (shift+tab) and it starts with your next message.', isTextDisplayOnly: true }
     if (m.viaApp) return { text: 'The Warmy app is keeping this chat warm. The plugin sends nothing while the app is connected.', isTextDisplayOnly: true }
     m.ledger = readLedger(await $.store.get(KEY_LEDGER))
     const text = W.card(m.chat, policy(m), now, { ledger: m.ledger, today: await today($, m, now), trainedAt: m.stored?.trainedAt ?? null, expectedPct: m.stored?.expectedPct ?? null, enabled: m.wanted && m.enabled })
