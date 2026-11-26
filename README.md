@@ -1,128 +1,136 @@
-# claude-cache-keepalive
+# Warmy for Claude Code
 
-Free tokens, sometimes. Anthropic's prompt cache expires after 5 minutes (or 1 hour) without use. Step away from a long Claude chat and the next turn rewrites the whole context, often hundreds of thousands of tokens.
+**More Claude from the same plan.**
 
-This keeps idle chats cached. Shortly before a chat's 1-hour cache expires, it re-sends the chat's last request and cuts it off at the first event. That reads the cache at the read price (0.05x input on Opus 5.5) instead of rewriting it at 2x, and restarts the hour. It learns how long to keep doing this from your own usage, watches whether it pays, and switches itself off if it stops paying.
+Claude Code's prompt cache lasts an hour. Come back after that and your next message rewrites the whole chat at twice the input price. Warmy keeps the chats you come back to warm, and leaves the rest alone.
 
-Two setups:
+![The row above the prompt while a chat is being warmed](docs/warmy-band.png)
 
-- **opencodex** (Codex with Claude models): a small patch to opencodex. Also switches opencodex from its 5-minute default to the 1-hour cache, which on its own saves tokens.
-- **Claude Code**: a local pass-through proxy. Claude Code's main chat already uses the 1-hour cache on a subscription; this keeps it warm past the hour.
+Free and MIT. Not affiliated with Anthropic.
 
-![Same chat, same 3-hour break: what happened with the 5-minute cache vs what the keep-alive does](docs/terminals.png)
+## Install
 
-## Install with your agent
+Needs Claude Code 2.1.287 or later. The scan also needs Node.js 18 or later.
 
-Point Codex or Claude Code at this repo and ask it to install. For example:
-
-> Install https://github.com/brunoqgalvao/claude-cache-keepalive for opencodex (or: for Claude Code). Follow its README, then show me the dashboard.
-
-Notes for the agent doing the install:
-
-- opencodex: run `python3 opencodex/install.py --restart-when-quiet` from the repo root. It needs opencodex installed with npm and Claude accounts logged in through OAuth. The flag restarts opencodex once no chat has been active for 10 minutes, so it does not cut off the chat running the install. Then open http://127.0.0.1:8797.
-- Claude Code: run `python3 claude-code/install.py`, then tell the user to restart open Claude Code sessions. Open http://127.0.0.1:8798.
-- Both installers are idempotent; rerun after an opencodex update. Uninstall with `--uninstall`.
-
-## What it saved me
-
-![Same Claude chats, three cache policies](docs/savings.png)
-
-Backtest on two weeks of my opencodex traffic (61k requests, Opus 5.5, Claude subscription). Each day is scored by a model trained only on the days before it, the way the daily retrain works live. Quota is input plus output in Anthropic's price ratios (5-min write 1.25x, 1-hour write 2x, read 0.05x, output 5x). Reproduce with `python3 analysis/backtest_walkforward.py --days 21 --test-days 14`.
-
-| | quota used | vs 5-minute default | vs 1-hour cache |
-|---|---|---|---|
-| 5-minute cache (opencodex default) | 3.41B | | |
-| 1-hour cache only (Claude Code's default) | 2.97B | -13% | |
-| 1-hour cache + learned keep-alive | 2.52B | **-26%** (35% more usage) | **-15%** (18% more usage) |
-
-Week by week, the 1-hour cache alone went from 27% less than the 5-minute cache to about even (1% more): it costs 0.75x extra on every turn's new tokens and only pays back when a turn is followed by a 5–60 minute pause, so it wins when more than about 2.4% of turns are (mine: 3.4%). The keep-alive saved a steady 15% on top of the 1-hour cache in both weeks. Keep-alives cost 67M tokens and avoided 512M of rewrites.
-
-The replay models each request's cache read from its real size and the time since the previous one; checked against the reads actually logged, it is within 0.6% for 5-minute-era traffic and 0.1% for 1-hour-era traffic. Live since switching (44 h): 16% less than the 5-minute replay, 8% less than the 1-hour replay. On a subscription this is quota, not dollars; Anthropic doesn't publish exactly how cache tokens count against limits.
-
-![Every idle hour, the model makes a bet: four real pauses](docs/model.png)
-
-Details, methods and the things that did not work: [analysis/RESULTS.md](analysis/RESULTS.md).
-
-## Setup: opencodex
-
-Requires opencodex installed with npm and Claude accounts logged in through OAuth.
-
-```sh
-git clone https://github.com/brunoqgalvao/claude-cache-keepalive
-cd claude-cache-keepalive
-python3 opencodex/install.py
-ocx restart
+```
+/plugin marketplace add brunoqgalvao/claude-cache-keepalive
+/plugin install warmy@warmy
 ```
 
-If chats are running, use `python3 opencodex/install.py --restart-when-quiet` instead of `ocx restart`: a one-shot background job waits until no chat has been active for 10 minutes, asks opencodex for its graceful restart, then removes itself.
+From a shell, the same two lines after `claude`: `claude plugin marketplace add ...`, `claude plugin install warmy@warmy`.
 
-The installer:
+## The scan
 
-1. sets `cacheRetention` to `"long"` (1-hour cache) in `~/.opencodex/config.json`
-2. copies `cache-keepalive.ts` into opencodex and adds four small hooks to `src/adapters/anthropic.ts` (original saved as `anthropic.ts.orig`)
-3. tunes a policy on your last 14 days of `~/.opencodex/usage.jsonl`
-4. on macOS, starts a dashboard at http://127.0.0.1:8797 and a daily monitor
-
-Switching to the 1-hour cache makes each open chat rewrite its cache once (5-minute and 1-hour caches are separate). An opencodex update replaces the patched file: run `python3 opencodex/install.py` again afterwards. The patch runs on opencodex 2.73 and applies cleanly to 2.87.
-
-## Setup: Claude Code
-
-```sh
-python3 claude-code/install.py
+```
+/warmy-scan
 ```
 
-Then restart open Claude Code sessions. The installer starts the proxy on 127.0.0.1:8796 (macOS launchd keeps it running) and adds two entries to the `env` block of `~/.claude/settings.json`:
-
-- `ANTHROPIC_BASE_URL=http://127.0.0.1:8796`: Claude Code's requests go through the proxy, which relays them to api.anthropic.com unchanged and streams responses back.
-- `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`: 1-hour cache for the main chat. Claude Code does this by default on a subscription, but in my tests it wrote 5-minute caches behind a custom base URL. Keep-alives only apply to 1-hour caches. Subagents keep their 5-minute default.
-
-The installer seeds the usage log from your existing Claude Code transcripts (`~/.claude/projects`, last 14 days), so the policy is trained on your history from the first minute. If that history says keep-alives would not pay (short sessions, few long pauses), they start switched off: the proxy still relays everything with the 1-hour cache, and keep-alives switch on by themselves once a daily retune says they pay. With fewer than 200 requests to learn from, it keeps chats over 40k tokens alive for up to 4 hours.
-
-The dashboard is at http://127.0.0.1:8798. If the proxy is not running, Claude Code cannot reach Anthropic, so uninstall it before removing the files.
-
-## How it learns and when it turns off
-
-`tools/tune.py` replays your recent conversations and fits two policies, then keeps whichever saves more on your data:
-
-- **Probability rule.** For each hour a chat has been idle (1 to 24) and each chat size (20k, 80k, 200k, 500k+ tokens), it counts how often you came back within the next hour. Sparse cells are shrunk toward the overall rate. A keep-alive is sent when that chance beats break-even: keep-alive cost ÷ rewrite avoided, which is about 2.8% for a big Opus chat and 6% for a 20–80k one.
-- **Fixed limit.** "Keep alive up to N hours, only chats over X tokens", the best N and X on your data.
-
-On my opencodex usage the probability rule wins (12.3% of input saved vs 12.0% for the best fixed limit): return chances are 6–37% in the first three idle hours and mostly 1–5% after that, with spikes like the next morning that a fixed limit can't follow. It reruns every day.
-
-`tools/monitor.py` runs daily: it retunes, then measures what keep-alives actually did over the last 72 hours (rewrites avoided on returns after more than 1 hour idle, minus the cost of every keep-alive). If they lost tokens it writes a `disabled` file and keep-alives stop until you run `install.py --enable`. If only the tuner says they would not pay, they stop and come back on by themselves when a later retune says they pay.
-
-I also tried a logistic model with signals from Codex's own session logs. It gained under one point over the simpler rules: a keep-alive costs about 2.5% of a rewrite on a big chat, so it pays whenever there's more than a few percent chance you come back, and the hour-by-size table already captures most of that.
-
-## Dashboard
-
-Three pages, recomputed from the local logs (new log lines are read incrementally, so it stays fast on a large usage log):
-
-- **Savings & live** (`/`): the headline is overall consumption: every request since install priced as it actually ran (keep-alives included), against the same requests with the 1-hour cache and no keep-alives, as a % and a cumulative chart. Every comparison on the dashboard uses that baseline, so it shows what the keep-alive adds on top of the 1-hour cache. Then net saved, rewrites avoided and keep-alive cost, for the last 6 hours up to all time, with a cumulative or per-period chart of savings against cost. Below it, every chat whose cache is warm right now: when it expires, the chance you come back in the hour after its next check against the break-even chance, how long the policy would keep it if you stay away, and what it will do at the next check. Refreshes every 30 s.
-- **Decisions** (`/decisions`): every time a chat sat idle for over an hour, graded after the fact. *Paid off*: kept alive and you came back warm. *Wasted*: kept alive and nobody came back warm. *Missed*: you came back cold where keeping it alive until then would have cost less than the rewrite, with the reason it wasn't kept. *Not needed*: let it expire and a keep-alive would not have paid. Each pause shows its net next to the best a policy that knew when you'd come back could have done, and a calibration chart compares the chances the model gave with how often you actually came back.
-- **Policy** (`/policy`): the rule in use, why the tuner picked it, the break-even math, the idle-hours × chat-size return table, and the same requests replayed with the 1-hour cache and no keep-alives, next to what actually happened.
-
-On macOS the installers also add a menu bar item: a bolt with today's net savings, so you can see at a glance that it is on and working. Its menu shows today, the last 24 hours and the total since install, the chats warm right now and when the next keep-alive is due, the last chat a keep-alive saved, and a link to the dashboard. When a return finds its cache warm, the item briefly shows what that saved. It is built from tools/menubar.swift with swiftc (Xcode command line tools); skip it with --no-menubar.
-
-With opencodex the overview also shows your Claude plan meters (this week and the 5-hour window, read from opencodex's own quota cache) and an estimate of where each would be with the 1-hour cache but no keep-alives: the meter's used share is spread over what this machine sent in that window, priced in token-equivalents with output at 5x, and the same requests are replayed without keep-alives. They are drawn as line charts over the whole window, used against the estimate, with the limit line; if the replay crosses 100%, it marks when you would have hit the limit. The dashboard records every new meter reading in plan_history.jsonl and draws them as dots; before the first reading the line is rebuilt from what this machine sent, scaled to the meter. It assumes the plan is only used through opencodex; with several accounts it shows the meters without an estimate.
-
-One conversation can carry several cache contexts (side requests, forks, compacted history); the dashboard follows each one separately, the way the cache and the keep-alive see them. With Codex, chat titles come from `~/.codex` on your machine (opencodex logs a hash of the thread id).
-
-## What it sends and stores
-
-Keep-alives re-send your own last request with your own credentials, from your machine to Anthropic, with `max_tokens` 16 and the connection dropped at the first event. Logs hold token counts, timings and a hash of each conversation's opening, never content. Each keep-alive uses quota (about 0.05x of the chat's context on Opus). A daily cap limits them.
-
-## Uninstall
-
-```sh
-python3 opencodex/install.py --uninstall     # add --keep-1h to keep the 1-hour cache setting
-ocx restart
-python3 claude-code/install.py --uninstall
+```
+18% more Claude from the same plan over your last 4 days.
+41 cold comebacks avoided, 212M tokens re-read for less.
 ```
 
-## Caveats
+That is an example; yours comes from your own last 14 days. It reads token counts and timestamps from `~/.claude/projects` on your machine. Nothing is written and nothing is sent anywhere. If the number is small, it says so.
 
-- One user's traffic. Your pauses decide whether this pays; that's why it tunes on your log and monitors itself.
-- A chat is identified by its model, its thread (the Codex thread id, or Claude Code's session id), system prompt and first two messages. Earlier versions left out the thread, so chats that opened with the same instructions shared a key and only the last one used was kept alive; rerun the installer to get the fix. If the start of a conversation changes (for example an edited instructions file), the old cache stops matching; the keep-alive notices (the re-read comes back small) and stops for that chat.
-- The opencodex patch edits installed source. It is small and marked with `// claude-cache-keepalive`, but read it before running it.
+`/warmy-scan details` adds the numbers behind it. Without Claude Code: `node warmy/bin/warmy-scan.mjs --details`.
 
-MIT license.
+## Warming
+
+Nothing to arm. Talk to a chat twice and Warmy watches it. A minute before its cache expires, it sends a warm-up if you are likely to be back, and stops when you are not.
+
+It is the same after `/clear`, in a new session and after a restart.
+
+A row above the prompt says what is happening:
+
+```
+warmy · warm until 15:02 · next check in 41 min
+warmy · warmed 15:01 (read 182k) · next check in 59 min
+warmy · not warming: another warm-up would not pay (after 2 warm-ups)
+warmy · warm-up failed: the API answered 429 after 2 retries
+```
+
+`/warmy` shows this chat's numbers and what Warmy has spent and saved so far. `/warmy off` stops every warm-up, `/warmy on` brings them back.
+
+## What it costs
+
+A warm-up is a real request. It reads your chat at the cache price and gets a one-word answer.
+
+| | 150k-token chat, in input-token equivalents |
+|---|---|
+| One warm-up (read at 0.05x, Opus 5.5) | about 7.5k |
+| One cold comeback (rewrite at 2x) | about 300k |
+
+A warm-up you come back to saves about 40 times its cost. One you do not come back to is spent for nothing. Warm-ups count against your plan like any request; on an API key they are billed.
+
+Warmy sends one only when the chance you return, times what a warm comeback saves, is more than the warm-up costs. `/warmy` shows what it spent and what it saved.
+
+## Want it with the terminal closed?
+
+The plugin lives inside Claude Code. It warms the sessions you have open, and stops when you quit Claude Code or your Mac sleeps.
+
+The [Warmy app](https://warmy.dev/?utm_source=plugin) for Mac is the always-on version: it works with the terminal closed, across all your sessions and accounts, from the menu bar, with a receipt of what it saved you.
+
+## How it works
+
+**Prediction.** Once a day Warmy replays your last 14 days of Claude Code and learns, for chats of each size, how likely you are to be back in each idle hour, and how that changes with the time of day. At each check it compares the expected saving of staying warm with the cost of the warm-ups that takes, looking at the hours ahead together, so a chat can be held through a quiet hour before a likely one. With under 200 requests of history it uses a fixed rule: chats over 40k tokens, up to four hours.
+
+**The scan's number.** The policy is fitted on the older days and scored on the newest days it has not seen, so the percentage is not the policy grading its own homework. It is in Anthropic's price ratios (cache read 0.05x to 0.1x, one-hour write 2x, five-minute write 1.25x). "18% more" means the same work would have used 15% less.
+
+**Which chats.** Only chats with at least two messages you typed, of 20k tokens or more. Headless runs (`claude -p`, the SDK), subagents and one-shot chats are never warmed.
+
+**The warm-up.** A fork of the chat with no tools, sent by a timer inside Claude Code. It reads the chat from the cache, which renews it. Nothing is added to your conversation.
+
+**The cache lifetime.** Read from what your own session was given: one hour on a subscription, five minutes on an API key unless you set `promptCacheTtl`. A five-minute cache is checked at four minutes, on a policy fitted for it. Until a response says which one the chat has, nothing is sent.
+
+**When it stops.** When another warm-up would not pay; at the daily cap; at your plan's limit, and near the weekly limit unless a comeback is twice as likely as needed; when a warm-up finds the cache already gone; when the API keeps failing (two quick retries). Each reason is shown.
+
+**Privacy.** No telemetry. No network request other than the warm-ups Claude Code itself sends to the model you are using.
+
+## Limits
+
+- It runs only while Claude Code is open and the machine is awake. A check that comes late sends nothing.
+- After a restart or `--resume`, Claude Code has nothing to fork until you send a message in that chat. Warming starts again then.
+- The warm-up is a forked request. Claude Code gives a fork's own new tokens the five-minute lifetime, while what it reads from your chat is the one-hour entry, which a read renews. That is how the API is documented and what has been observed, not something Anthropic guarantees for forks.
+- Anthropic does not publish how plan limits count cached tokens. The numbers here use the published price ratios.
+- With the Warmy app connected, the plugin sends nothing: the app is already warming.
+- Mods can be switched off by settings or by an organization's policy.
+
+## Options and commands
+
+In `/config`, under warmy:
+
+    Warming:  on | off      off leaves only the scan
+    Display:  band | status the row above the prompt, or the status entry under it
+
+    /warmy-scan [details]   the scan
+    /warmy                  what Warmy is doing for this chat
+    /warmy off | on         stop or resume warm-ups, in every session
+
+## Development
+
+```sh
+cd warmy
+npm test                    # the JS port against fixtures made by Warmy's Swift code, and the warming decisions
+claude plugin validate .
+claude plugin test .        # the mod on the engine's test kit, with a mock clock and a scripted fork
+```
+
+To watch it in a real Claude Code without spending a token, `warmy/dev/mock-api.mjs` stands in for the API, and `WARMY_DEV_TTL_S=90` makes the cache lifetime 90 seconds:
+
+```sh
+node warmy/dev/mock-api.mjs 8899 /tmp/mock.jsonl &
+WARMY_DEV_TTL_S=90 ANTHROPIC_BASE_URL=http://127.0.0.1:8899 ANTHROPIC_API_KEY=sk-ant-mock \
+  CLAUDE_CONFIG_DIR=/tmp/cc claude --plugin-dir warmy
+```
+
+The policy, tuner and scan are a port of the Warmy app's (`warmy/core`, `warmy/scan`); `warmy/tests/fixtures` says how the fixtures are made.
+
+## Credits
+
+[Cache Tax](https://github.com/karanb192/cache-tax) by Karan Bansal (MIT) showed that a mod can keep the cache warm with a fork. The tests of this mod follow the shape of its test world.
+
+## Also here
+
+The first form of this project, a pass-through proxy for Claude Code and a patch for opencodex: [docs/proxy-and-opencodex.md](docs/proxy-and-opencodex.md).
+
+MIT. See [LICENSE](LICENSE).

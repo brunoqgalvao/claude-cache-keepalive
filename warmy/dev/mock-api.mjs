@@ -2,9 +2,10 @@
 // A stand-in for the Anthropic API, for trying the mod in a real Claude Code without spending a token:
 //   node dev/mock-api.mjs 8899 /tmp/mock.jsonl
 //   ANTHROPIC_BASE_URL=http://127.0.0.1:8899 ANTHROPIC_API_KEY=sk-ant-mock CLAUDE_CONFIG_DIR=/tmp/cc claude --plugin-dir .
-// It answers every /v1/messages with one line of text and keeps a prompt cache the way the API does: an entry per
-// cache_control breakpoint, keyed by everything before it, living for the lifetime the breakpoint asked for and
-// renewed when read. So the usage it reports says whether a request (a warm-up included) found its prefix cached.
+// It answers every /v1/messages with one line of text and keeps a prompt cache modelled on the API's documented one:
+// an entry per cache_control breakpoint, keyed by everything before it, living for the lifetime the breakpoint asked
+// for, found again from a later breakpoint up to 20 blocks on, and renewed when read. So the usage it reports says
+// whether a request (a warm-up included) repeated a cached prefix. It is a model, not Anthropic's server.
 import http from 'node:http'
 import fs from 'node:fs'
 import crypto from 'node:crypto'
@@ -12,40 +13,50 @@ import crypto from 'node:crypto'
 const port = Number(process.argv[2]) || 8899
 const logFile = process.argv[3] || null
 const cache = new Map() // prefix hash -> { until, ttl }
-const tokens = text => Math.ceil(text.length / 3)
+// MOCK_TOKEN_SCALE=4 makes every prompt count four times its size, to try a big chat with a short one
+const scale = Number(process.env.MOCK_TOKEN_SCALE) || 1
+const tokens = text => Math.ceil(text.length / 3 * scale)
 
-/** The request's cacheable blocks in the API's order (tools, system, messages), each with the text before and including it. */
-function breakpoints(body) {
+/** Every block of the request in the API's order (tools, system, messages), each with a hash of everything up to and including it. */
+function blocks(body) {
   const out = []
   let prefix = body.model + '\n'
   const add = (block, text) => {
     prefix += text + '\n'
-    if (block && block.cache_control) out.push({ hash: crypto.createHash('sha256').update(prefix).digest('hex'), size: tokens(prefix), ttl: block.cache_control.ttl === '1h' ? 3600 : 300 })
+    out.push({ hash: crypto.createHash('sha256').update(prefix).digest('hex'), size: tokens(prefix), ttl: block && block.cache_control ? (block.cache_control.ttl === '1h' ? 3600 : 300) : 0 })
   }
   for (const t of body.tools ?? []) add(t, JSON.stringify({ ...t, cache_control: undefined }))
   const system = typeof body.system === 'string' ? [{ type: 'text', text: body.system }] : body.system ?? []
   for (const b of system) add(b, JSON.stringify({ ...b, cache_control: undefined }))
   for (const m of body.messages ?? []) {
-    const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content ?? []
-    for (const b of blocks) add(b, m.role + JSON.stringify({ ...b, cache_control: undefined }))
+    const content = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content ?? []
+    for (const b of content) add(b, m.role + JSON.stringify({ ...b, cache_control: undefined }))
   }
-  return { points: out, total: tokens(prefix) }
+  return { all: out, total: tokens(prefix) }
 }
 
+/** How far back from a breakpoint the API looks for an earlier entry. */
+const LOOKBACK = 20
+
 function usageFor(body, now) {
-  const { points, total } = breakpoints(body)
+  const { all, total } = blocks(body)
+  const points = all.filter(b => b.ttl)
   let read = 0, readTtl = null
-  for (const p of points) {
-    const e = cache.get(p.hash)
-    if (e && e.until > now) { read = p.size; readTtl = e.ttl; e.until = now + e.ttl * 1000 }
-  }
+  all.forEach((b, i) => {
+    if (!b.ttl) return
+    for (let j = i; j >= Math.max(0, i - LOOKBACK); j--) {
+      const e = cache.get(all[j].hash)
+      if (e && e.until > now) {
+        if (all[j].size > read) { read = all[j].size; readTtl = e.ttl }
+        e.until = now + e.ttl * 1000 // a read renews the entry for its own lifetime
+        break
+      }
+    }
+  })
   const last = points.at(-1)
   const written = last ? Math.max(0, last.size - read) : 0
   let w1h = 0, w5m = 0
-  for (const p of points) {
-    if (p.size <= read) continue
-    cache.set(p.hash, { until: now + p.ttl * 1000, ttl: p.ttl })
-  }
+  for (const p of points) if (p.size > read) cache.set(p.hash, { until: now + p.ttl * 1000, ttl: p.ttl })
   if (written > 0) { if (last.ttl === 3600) w1h = written; else w5m = written }
   return {
     usage: { input_tokens: Math.max(1, total - read - written), cache_creation_input_tokens: written, cache_read_input_tokens: read, output_tokens: 6,
@@ -90,7 +101,7 @@ http.createServer((req, res) => {
     send('content_block_start', { index: 0, content_block: { type: 'text', text: '' } })
     send('content_block_delta', { index: 0, delta: { type: 'text_delta', text } })
     send('content_block_stop', { index: 0 })
-    send('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: u.usage.output_tokens } })
+    send('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: u.usage })
     send('message_stop', {})
     res.end()
   })

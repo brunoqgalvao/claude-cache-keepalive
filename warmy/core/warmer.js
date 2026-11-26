@@ -263,7 +263,7 @@ export function statusLine(s, now) {
     return { state: isCold(s, now) ? 'cold' : 'idle', text: `not warming: ${WHY[s.why] ?? s.why}` + (s.pings ? ` (after ${s.pings} warm-up${s.pings === 1 ? '' : 's'})` : '') }
   }
   if (s.phase === 'cold') return s.pings ? { state: 'cold', text: 'cache went cold' } : null
-  if (!s.touchedAt || !s.ttl || !KeepRule.eligible(s.humanTurns)) return null
+  if (!s.touchedAt || !s.ttl || !KeepRule.eligible(s.humanTurns) || s.ctx < SIZE_GRID[0]) return null
   if (s.retries) return { state: 'warm', text: s.why }
   const next = nextCheckAt(s)
   const until = s.touchedAt + s.ttl * 1000
@@ -282,13 +282,13 @@ export function statusLine(s, now) {
 export function card(s, policy, now, { ledger, today = 0, trainedAt = null, expectedPct = null, enabled = true } = {}) {
   const lines = []
   const line = statusLine(s, now)
-  lines.push(!enabled ? 'Warming is off (/warmy on).' : line ? `This chat: ${line.text}.` : s.touchedAt ? 'This chat: not being warmed yet (it needs two messages from you and 20k tokens).' : 'This chat: waiting for its first turn.')
+  lines.push(!enabled ? 'Warming is off (/warmy on).' : line ? `This chat: ${line.text}.` : s.touchedAt ? 'This chat: not warmed yet (it takes two messages from you and 20k tokens).' : 'This chat: waiting for its first turn.')
   if (s.ttl) lines.push(`Cache lifetime: ${duration(s.ttl)}. Context: ${tok(s.ctx)} tokens.`)
   if (s.chance) lines.push(`Chance you are back before the next expiry: ${pct(Math.round(s.chance.p * 1000) / 10)} (a warm-up pays from ${pct(Math.round(s.chance.need * 1000) / 10)}).`)
   if (s.pings) lines.push(`This break: ${s.pings} warm-up${s.pings === 1 ? '' : 's'}, ${tok(s.spent)} token-equivalents.`)
   if (ledger && (ledger.pings || ledger.rescues || ledger.cold)) {
     lines.push(`So far: ${ledger.rescues} comeback${ledger.rescues === 1 ? '' : 's'} found warm, ${tok(ledger.saved)} saved for ${tok(ledger.spent)} spent on ${ledger.pings} warm-up${ledger.pings === 1 ? '' : 's'}; ${ledger.cold} cold. Today: ${today} of ${policy.dailyCap} warm-ups.`)
   }
-  lines.push(trainedAt ? `Policy learned from your history on ${trainedAt.slice(0, 10)}` + (expectedPct != null ? ` (${pct(expectedPct)} saved on days it had not seen).` : '.') : 'Policy: default, until /warmy-scan has a week of your history.')
+  lines.push(trainedAt ? `Policy learned from your history on ${trainedAt.slice(0, 10)}` + (expectedPct ? ` (${pct(expectedPct)} saved on days it had not seen).` : '.') : 'Policy: default, until /warmy-scan has a week of your history.')
   return lines.join('\n')
 }

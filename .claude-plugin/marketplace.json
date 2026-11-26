@@ -1,0 +1,15 @@
+{
+  "name": "warmy",
+  "owner": { "name": "Bruno Galvão", "url": "https://warmy.dev/?utm_source=plugin" },
+  "metadata": { "description": "Warmy for Claude Code: more Claude from the same plan." },
+  "plugins": [
+    {
+      "name": "warmy",
+      "source": "./warmy",
+      "description": "Keeps Claude Code's prompt cache warm while you are away, only when a warm-up costs less than the cold rewrite it avoids. Includes the free scan.",
+      "category": "productivity",
+      "homepage": "https://warmy.dev/?utm_source=plugin",
+      "license": "MIT"
+    }
+  ]
+}
