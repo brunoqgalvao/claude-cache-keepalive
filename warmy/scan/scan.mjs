@@ -51,8 +51,16 @@ export function scanPart(part, { days = 14, now = Date.now() / 1000, ttl = histo
   else if (pct < 1 || net < 5_000_000 * scoredDays / 14) state = 'small'
   // the policy that warms from now on learns from every day; the % it reports is the out-of-sample one
   const interactive = Object.values(streams).reduce((s, v) => s + v.length, 0)
-  let live = defaultPolicy()
-  if (tuned && interactive >= MIN_REQUESTS) live = { ...tuned.policy, expectedSavingPct: held ? held.pct : null }
+  const trained = !!tuned && interactive >= MIN_REQUESTS
+  const live = trained ? { ...tuned.policy, expectedSavingPct: held ? held.pct : null } : defaultPolicy()
+  // one policy per cache lifetime a session can have: the mod picks by what each chat actually uses
+  const policies = {}
+  if (trained) {
+    for (const t of [3600, 300]) {
+      const fit = t === ttl ? { policy: live } : Tuner.tune(streams, { ttl: t, nowMs: now * 1000 })
+      if (fit) policies[t] = toJSON(fit.policy)
+    }
+  }
   const wouldHaveSaved = Math.trunc(net)
   const usage = Math.trunc(base)
   const perfectSaved = Math.trunc(Math.max(wouldHaveSaved, ceiling.perfect))
@@ -62,8 +70,8 @@ export function scanPart(part, { days = 14, now = Date.now() / 1000, ttl = histo
     daysOfHistory: part.days.size, requests: part.requests, conversations: part.conversations, headless: part.headless, usage,
     scoredDays, learnedDays: split?.trainDays ?? 0, coldCost: Math.trunc(ceiling.cold), perfectSaved,
     coldPct: percent(Math.trunc(ceiling.cold), usage), perfectPct: percent(perfectSaved, usage),
-    policySummary: tuned ? policySummary(tuned.policy) : '', trained: !!tuned && interactive >= MIN_REQUESTS,
-    policy: toJSON(live),
+    policySummary: tuned ? policySummary(tuned.policy) : '', trained, trainedAt: trained ? live.trainedAt : null,
+    policy: toJSON(live), policies,
   }
 }
 

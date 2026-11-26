@@ -1,0 +1,4 @@
+{
+  "description": "warmy (mod): session.start, session.end, classic.SessionStart, prompt.submit, turn.step, turn.complete, session.compact, command.run{command=warmy|warmy-scan}, ui.render{component=AbovePrompt}",
+  "modules": ["./register.ts"]
+}

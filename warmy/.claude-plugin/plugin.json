@@ -1,0 +1,26 @@
+{
+  "name": "warmy",
+  "version": "0.1.0",
+  "description": "More Claude from the same plan: keeps Claude Code's prompt cache warm while you are away, only when a warm-up costs less than the cold rewrite it avoids. Includes the free scan (/warmy-scan). Warm-ups are model requests and cost tokens. Requires Claude Code 2.1.287+.",
+  "author": { "name": "Bruno Galvão", "url": "https://warmy.dev/?utm_source=plugin" },
+  "homepage": "https://warmy.dev/?utm_source=plugin",
+  "repository": "https://github.com/brunoqgalvao/claude-cache-keepalive",
+  "license": "MIT",
+  "keywords": ["claude-code", "claude-mods", "prompt-caching", "prompt-cache", "keep-alive", "cache-warming", "usage-limits"],
+  "userConfig": {
+    "warming": {
+      "type": "string",
+      "title": "Warming",
+      "description": "on (default): warm-ups go out by themselves when they are expected to pay. off: only the scan.",
+      "default": "on",
+      "options": ["on", "off"]
+    },
+    "display": {
+      "type": "string",
+      "title": "Display",
+      "description": "band (default): a row above the prompt while a chat is being warmed. status: the status entry under the prompt instead.",
+      "default": "band",
+      "options": ["band", "status"]
+    }
+  }
+}
