@@ -90,8 +90,8 @@ The [Warmy app](https://warmy.dev/?utm_source=plugin) for Mac is the always-on v
 
 - It runs only while Claude Code is open and the machine is awake. A check that comes late sends nothing.
 - After a restart or `--resume`, Claude Code has nothing to fork until you send a message in that chat. Warming starts again then.
-- It does not warm in auto mode. There a warm-up would rewrite the chat instead of reusing its cache, so Warmy sends nothing and the band says so. Any other permission mode works.
-- The warm-up is a forked request. Measured on the real API (subscription, 26/11/2026): it reads the whole chat from the cache and writes nothing. That a read renews the hour is how Anthropic documents the cache, not something this plugin has timed.
+- In auto mode the warm-up runs as a background agent. Each one leaves a finished "Warmy cache keep-alive" row in `/tasks`, nothing in the chat, and Claude Code reviews its one-word reply with a small extra request.
+- The warm-up is a forked request. Measured on the real API (subscription, 26/11/2026): it reads the whole chat from the cache and writes at most a few hundred tokens. That a read renews the hour is how Anthropic documents the cache, not something this plugin has timed.
 - Anthropic does not publish how plan limits count cached tokens. The numbers here use the published price ratios.
 - With the Warmy app connected, the plugin sends nothing: the app is already warming.
 - Mods can be switched off by settings or by an organization's policy.

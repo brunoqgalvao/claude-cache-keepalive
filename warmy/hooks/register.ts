@@ -1,4 +1,4 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, ModelForkResult, Register } from 'claude-code'
 import * as W from '../core/warmer.js'
 import { scanText, scanDetails } from '../core/format.js'
 
@@ -37,6 +37,7 @@ function readLedger(v: unknown): Ledger {
   return { pings: num(o.pings), spent: num(o.spent), rescues: num(o.rescues), saved: num(o.saved), cold: num(o.cold) }
 }
 
+type Pending = { usage: Usage | null; done: (u: Usage | null) => void }
 type Mod = {
   wanted: boolean
   display: 'band' | 'status'
@@ -47,6 +48,8 @@ type Mod = {
   hasBand: boolean
   devTtl: number
   devPing: boolean
+  agents: Map<string, Pending>
+  spawning: Promise<unknown> | null
   lastPing: unknown
   viaApp: boolean
   autoMode: boolean
@@ -60,15 +63,13 @@ type Mod = {
   gen: number
 }
 
-// In auto mode a fork does not reuse the conversation's cache (measured, Claude Code 2.1.332): it would rewrite it.
-const AUTO_MODE = 'no warming in auto mode'
+const AGENT_WAIT_MS = 120_000
 const active = (m: Mod) => m.wanted && m.enabled && m.interactive && !m.viaApp
 const policy = (m: Mod) => W.policyFor(m.stored?.byTtl, m.chat.ttl ?? 3600)
 
 function line(m: Mod, now: number): { state: string; text: string } | null {
   if (!m.wanted || !m.interactive || m.viaApp) return null
   if (m.inFlight) return { state: 'warm', text: 'sending a warm-up' }
-  if (m.autoMode && m.enabled) return { state: 'off', text: AUTO_MODE }
   return W.statusLine(m.chat, now)
 }
 
@@ -137,9 +138,28 @@ async function spend($: EngineInterface, m: Mod, cost: number, now: number) {
   await save($, m)
 }
 
+// In auto mode $.model.fork does not reuse the conversation's cache (measured, Claude Code 2.1.332): its request
+// drops a beta the chat sends, and it writes the conversation again. A forked agent sends the chat's own betas and
+// reads it. It leaves a finished task in /tasks; its report is taken, so the chat is told nothing.
+async function viaAgent($: EngineInterface, m: Mod): Promise<ModelForkResult> {
+  let done: (u: Usage | null) => void = () => undefined
+  const answered = new Promise<Usage | null>(resolve => { done = resolve })
+  const mine: Pending = { usage: null, done }
+  // the agent's first request can start before its id comes back: its turn.step waits for this
+  const spawned = $.agent.spawn({ prompt: W.PING_PROMPT, subagentType: 'fork', description: 'Warmy cache keep-alive' })
+    .then(r => { if (r.agentId) m.agents.set(r.agentId, mine); return r.agentId })
+  m.spawning = spawned.catch(() => undefined)
+  const id = await spawned.finally(() => { m.spawning = null })
+  if (!id) return { isAnswered: false, reason: 'nothing-to-fork' }
+  $.clock.after(AGENT_WAIT_MS, () => done(null))
+  const usage = await answered
+  m.agents.delete(id)
+  return usage ? { isAnswered: true, text: 'ok', usage } : { isAnswered: false, reason: 'empty-reply', usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }
+}
+
 // The timer's check: decide with the policy, and send one warm-up when it is expected to pay.
 async function check($: EngineInterface, m: Mod, forced = false) {
-  if (m.inFlight || (!forced && (!active(m) || m.autoMode))) return
+  if (m.inFlight || (!forced && !active(m))) return
   const g = m.gen
   const now = await $.clock.now()
   if (!forced) {
@@ -150,7 +170,7 @@ async function check($: EngineInterface, m: Mod, forced = false) {
   }
   m.inFlight = true
   await paint($, m)
-  const sent = await $.model.fork({ prompt: W.PING_PROMPT }).then(reply => ({ reply }), (err: unknown) => ({ err }))
+  const sent = await (m.autoMode ? viaAgent($, m) : $.model.fork({ prompt: W.PING_PROMPT })).then(reply => ({ reply }), (err: unknown) => ({ err }))
   m.inFlight = false
   const at = await $.clock.now()
   const usage: Usage | null = 'reply' in sent && sent.reply && 'usage' in sent.reply && sent.reply.usage ? sent.reply.usage : null
@@ -251,6 +271,8 @@ export const register: Register = (on, options) => {
     hasBand: false,
     devTtl: 0,
     devPing: false,
+    agents: new Map(),
+    spawning: null,
     lastPing: null,
     viaApp: false,
     autoMode: false,
@@ -336,7 +358,23 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  on('agent.report', async ($, e, next) => {
+    const mine = m.agents.get(e.agentId)
+    if (!mine) return next(e)
+    mine.done(mine.usage)
+    return { consumed: 'a cache keep-alive has nothing to report' }
+  })
+
+  on('tool.call', async ($, e, next) => (e.agentId && m.agents.has(e.agentId) ? { deny: 'A cache keep-alive runs no tools.' } : next(e)))
+
   on('turn.step', async function* ($, e, next) {
+    if (e.agentId && m.spawning) await Promise.race([m.spawning, $.clock.sleep(2000)])
+    const mine = e.agentId ? m.agents.get(e.agentId) : undefined
+    if (mine) {
+      const r = yield* next(e)
+      if (r.usage) mine.usage = mine.usage ? { input_tokens: mine.usage.input_tokens + r.usage.input_tokens, output_tokens: mine.usage.output_tokens + r.usage.output_tokens, cache_read_input_tokens: mine.usage.cache_read_input_tokens + r.usage.cache_read_input_tokens, cache_creation_input_tokens: mine.usage.cache_creation_input_tokens + r.usage.cache_creation_input_tokens } : r.usage
+      return r
+    }
     if (e.agentId) return yield* next(e)
     const sid = await $.session.id()
     if (sid !== m.chat.sid) startOver(m, sid)
@@ -403,7 +441,6 @@ export const register: Register = (on, options) => {
       return { text: JSON.stringify(m.lastPing, null, 1), isTextDisplayOnly: true }
     }
     if (arg !== '' && arg !== 'status') return { text: 'Usage: /warmy, /warmy on, /warmy off', isTextDisplayOnly: true }
-    if (m.autoMode && m.enabled) return { text: 'Warmy does not warm in auto mode: there a warm-up would rewrite the chat. Leave auto mode (shift+tab) and it starts with your next message.', isTextDisplayOnly: true }
     if (m.viaApp) return { text: 'The Warmy app is keeping this chat warm. The plugin sends nothing while the app is connected.', isTextDisplayOnly: true }
     m.ledger = readLedger(await $.store.get(KEY_LEDGER))
     const text = W.card(m.chat, policy(m), now, { ledger: m.ledger, today: await today($, m, now), trainedAt: m.stored?.trainedAt ?? null, expectedPct: m.stored?.expectedPct ?? null, enabled: m.wanted && m.enabled })

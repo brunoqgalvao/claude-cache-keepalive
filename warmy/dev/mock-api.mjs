@@ -27,7 +27,8 @@ function blocks(body) {
   }
   for (const t of body.tools ?? []) add(t, JSON.stringify({ ...t, cache_control: undefined }))
   const system = typeof body.system === 'string' ? [{ type: 'text', text: body.system }] : body.system ?? []
-  for (const b of system) add(b, JSON.stringify({ ...b, cache_control: undefined }))
+  // the billing header block differs between the chat and its agents, and the real API reads across it (measured)
+  for (const b of system) if (!String(b.text ?? '').startsWith('x-anthropic-billing-header')) add(b, JSON.stringify({ ...b, cache_control: undefined }))
   for (const m of body.messages ?? []) {
     const content = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content ?? []
     for (const b of content) add(b, m.role + JSON.stringify({ ...b, cache_control: undefined }))

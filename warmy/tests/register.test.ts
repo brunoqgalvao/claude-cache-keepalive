@@ -421,17 +421,24 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('auto mode: nothing is sent and the band says why; out of auto mode it warms again', async ($, on) => {
+// The kit starts no agent, so a spawn comes back with no id here. What the forked agent reads was measured on the
+// real API (notes: live-test.md); this holds the routing.
+test('auto mode: the warm-up goes out as a forked agent, not as a fork', async ($, on) => {
   const clock = mock.clock(on, { now: START })
   const w = world(on, [])
+  const spawned: string[] = []
+  on('agent.spawn', ($, e) => { spawned.push(JSON.stringify(e)); return { model: 'claude-opus-5-5' } })
   await $.session.start(session)
   await $.classic.UserPromptSubmit({ permission_mode: 'auto' } as never)
   await chat($, clock)
   await clock.advance(59 * MIN)
   expect(w.forks.length).toBe(0)
-  expect(w.status.at(-1)).toBe('warmy · no warming in auto mode')
+  expect(spawned.length).toBe(1)
+  expect(spawned[0]).toMatch(/"prompt":"Cache keep-alive, not a question\. Reply with only: ok".*"subagent_type":"fork"/)
+  expect(w.status.at(-1)).toBe('warmy · not warming: waiting for your next message')
   await $.classic.UserPromptSubmit({ permission_mode: 'default' } as never)
   await chat($, clock)
   await clock.advance(59 * MIN)
   expect(w.forks.length).toBe(1)
+  expect(spawned.length).toBe(1)
 })
