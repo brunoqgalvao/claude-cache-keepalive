@@ -204,7 +204,7 @@ export function pingAnswered(s, sentAt, u) {
   s.spent += cost
   s.retries = 0
   if (warm) { s.touchedAt = sentAt; s.phase = 'warm'; s.why = '' }
-  else { s.phase = 'failed'; s.why = `the cache was already gone (the warm-up read ${tok(u.cache_read_input_tokens)} and wrote ${tok(u.cache_creation_input_tokens)})` }
+  else { s.phase = 'failed'; s.why = `the warm-up did not reuse this chat's cache (it read ${tok(u.cache_read_input_tokens)} and wrote ${tok(u.cache_creation_input_tokens)})` }
   return { warm, cost }
 }
 

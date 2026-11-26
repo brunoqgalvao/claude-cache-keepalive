@@ -82,7 +82,7 @@ The [Warmy app](https://warmy.dev/?utm_source=plugin) for Mac is the always-on v
 
 **The cache lifetime.** Read from what your own session was given: one hour on a subscription, five minutes on an API key unless you set `promptCacheTtl`. A five-minute cache is checked at four minutes, on a policy fitted for it. Until a response says which one the chat has, nothing is sent.
 
-**When it stops.** When another warm-up would not pay; at the daily cap; at your plan's limit, and near the weekly limit unless a comeback is twice as likely as needed; when a warm-up finds the cache already gone; when the API keeps failing (two quick retries). Each reason is shown.
+**When it stops.** When another warm-up would not pay; at the daily cap; at your plan's limit, and near the weekly limit unless a comeback is twice as likely as needed; when a warm-up does not reuse the chat's cache; when the API keeps failing (two quick retries). Each reason is shown.
 
 **Privacy.** No telemetry. No network request other than the warm-ups Claude Code itself sends to the model you are using.
 
@@ -90,7 +90,7 @@ The [Warmy app](https://warmy.dev/?utm_source=plugin) for Mac is the always-on v
 
 - It runs only while Claude Code is open and the machine is awake. A check that comes late sends nothing.
 - After a restart or `--resume`, Claude Code has nothing to fork until you send a message in that chat. Warming starts again then.
-- The warm-up is a forked request. Claude Code gives a fork's own new tokens the five-minute lifetime, while what it reads from your chat is the one-hour entry, which a read renews. That is how the API is documented and what has been observed, not something Anthropic guarantees for forks.
+- Not ready: on a subscription with default settings, the forked warm-up reuses the system prompt from your chat's cache but writes the conversation again (measured on the real API, 26/11/2026). Warmy notices, stops warming that chat and says so. Do not rely on it until this line is gone.
 - Anthropic does not publish how plan limits count cached tokens. The numbers here use the published price ratios.
 - With the Warmy app connected, the plugin sends nothing: the app is already warming.
 - Mods can be switched off by settings or by an organization's policy.

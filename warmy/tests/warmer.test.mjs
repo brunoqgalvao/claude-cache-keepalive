@@ -170,7 +170,7 @@ test('a ping that wrote the chat instead of reading it stops the warming', () =>
   const r = W.pingAnswered(s, at, usage(20_000, 130_000))
   assert.equal(r.warm, false)
   assert.equal(s.phase, 'failed')
-  assert.match(s.why, /cache was already gone/)
+  assert.match(s.why, /did not reuse this chat's cache/)
   assert.equal(s.touchedAt, T0, 'the clock is not moved by a cold ping')
   assert.equal(W.nextCheckAt(s), 0)
   assert.equal(W.statusLine(s, at).state, 'failed')

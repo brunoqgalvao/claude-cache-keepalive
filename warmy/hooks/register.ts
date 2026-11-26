@@ -46,6 +46,8 @@ type Mod = {
   interactive: boolean
   hasBand: boolean
   devTtl: number
+  devPing: boolean
+  lastPing: unknown
   viaApp: boolean
   ledger: Ledger
   day: { date: string; pings: number }
@@ -132,20 +134,23 @@ async function spend($: EngineInterface, m: Mod, cost: number, now: number) {
 }
 
 // The timer's check: decide with the policy, and send one warm-up when it is expected to pay.
-async function check($: EngineInterface, m: Mod) {
-  if (m.inFlight || !active(m)) return
+async function check($: EngineInterface, m: Mod, forced = false) {
+  if (m.inFlight || (!forced && !active(m))) return
   const g = m.gen
   const now = await $.clock.now()
-  const verdict = W.judge(m.chat, policy(m), now, { ...(await limits($, m)), pingsToday: await today($, m, now) })
-  if (g !== m.gen) return
-  W.applyJudgement(m.chat, verdict)
-  if (verdict.action !== 'ping') return paint($, m)
+  if (!forced) {
+    const verdict = W.judge(m.chat, policy(m), now, { ...(await limits($, m)), pingsToday: await today($, m, now) })
+    if (g !== m.gen) return
+    W.applyJudgement(m.chat, verdict)
+    if (verdict.action !== 'ping') return paint($, m)
+  }
   m.inFlight = true
   await paint($, m)
   const sent = await $.model.fork({ prompt: W.PING_PROMPT }).then(reply => ({ reply }), (err: unknown) => ({ err }))
   m.inFlight = false
   const at = await $.clock.now()
   const usage: Usage | null = 'reply' in sent && sent.reply && 'usage' in sent.reply && sent.reply.usage ? sent.reply.usage : null
+  m.lastPing = 'err' in sent ? { error: String(sent.err) } : sent.reply
   const read = usage !== null && usage.cache_read_input_tokens + usage.cache_creation_input_tokens > 0
   if (g !== m.gen) {
     // the chat moved on while the ping was out: it is billed, and whoever moved the chat armed it again
@@ -241,6 +246,8 @@ export const register: Register = (on, options) => {
     interactive: false,
     hasBand: false,
     devTtl: 0,
+    devPing: false,
+    lastPing: null,
     viaApp: false,
     ledger: readLedger(null),
     day: { date: '', pings: 0 },
@@ -272,6 +279,7 @@ export const register: Register = (on, options) => {
     m.interactive = e.isInteractive
     m.hasBand = m.display === 'band' && (e.surface === 'terminal' || e.surface === 'desktop')
     m.devTtl = Math.max(0, Number(await $.env.get('WARMY_DEV_TTL_S')) || 0)
+    m.devPing = (await $.env.get('WARMY_DEV_PING')) === '1'
     m.viaApp = WARMY_APP.test(String((await $.env.get('ANTHROPIC_BASE_URL')) ?? ''))
     m.stored = readStored(await $.store.get(KEY_POLICIES))
     m.enabled = (await $.store.get(KEY_ENABLED)) !== false
@@ -372,6 +380,11 @@ export const register: Register = (on, options) => {
       m.chat.why = ''
       await arm($, m)
       return { text: m.enabled ? 'Warming is on.' : 'Warming is off in every session. /warmy on brings it back.', isTextDisplayOnly: true }
+    }
+    if (arg === 'ping' && m.devPing) {
+      // development only (WARMY_DEV_PING=1): one warm-up now, whatever the policy says, and the raw reply
+      await check($, m, true)
+      return { text: JSON.stringify(m.lastPing, null, 1), isTextDisplayOnly: true }
     }
     if (arg !== '' && arg !== 'status') return { text: 'Usage: /warmy, /warmy on, /warmy off', isTextDisplayOnly: true }
     if (m.viaApp) return { text: 'The Warmy app is keeping this chat warm. The plugin sends nothing while the app is connected.', isTextDisplayOnly: true }

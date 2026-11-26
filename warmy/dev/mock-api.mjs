@@ -83,6 +83,7 @@ http.createServer((req, res) => {
     }
     let body
     try { body = JSON.parse(raw) } catch { res.writeHead(400); return res.end() }
+    if (process.env.MOCK_DUMP_DIR) fs.writeFileSync(`${process.env.MOCK_DUMP_DIR}/${Date.now()}.json`, JSON.stringify({ url: req.url, headers: { ...req.headers, "x-api-key": undefined, authorization: undefined }, body }))
     const now = Date.now()
     const u = usageFor(body, now)
     const text = 'ok'
